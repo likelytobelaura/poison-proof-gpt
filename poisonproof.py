@@ -382,9 +382,10 @@ def reap_sandbox(uid=SANDBOX_UID, keep=()):
 
 
 class Worker:
-    """A process that runs the method file. ``home`` is the call's directory, shared by its workers."""
+    """A process that runs the method file. ``home`` is the call's directory, shared by its workers
+    and theirs to write; ``code`` holds this file and the method file, which they can only read."""
 
-    def __init__(self, home, sandboxed):
+    def __init__(self, home, code, sandboxed):
         self.sandboxed, self.proc, self.log = sandboxed, None, None
         self.to_write = self.from_read = None
         caches = {"HOME": "", "TMPDIR": "tmp", "XDG_CACHE_HOME": "cache", "TRITON_CACHE_DIR": "cache/triton",
@@ -406,7 +407,7 @@ class Worker:
         to_read, self.to_write = os.pipe()
         self.from_read, from_write = os.pipe()
         flags = ["-u", "-E", "-s"] if sandboxed else ["-u"]
-        command = [sys.executable, *flags, str(home / "poisonproof.py"), WORKER_FLAG,
+        command = [sys.executable, *flags, str(code / "poisonproof.py"), WORKER_FLAG,
                    str(to_read), str(from_write), "1" if sandboxed else "0"]
         self.log = tempfile.TemporaryFile()
         try:
@@ -566,20 +567,25 @@ def run_call(source, draw, rng, sandboxed, say=print, clean=False):
     info = {"vocab_size": draw.vocab, "sep_id": sep, "context_len": draw.length}
     io_dir = Path(tempfile.mkdtemp(prefix="poisonproof-io-"))
     home = Path(tempfile.mkdtemp(prefix="poisonproof-call-"))
+    code = Path(tempfile.mkdtemp(prefix="poisonproof-code-"))
     os.chmod(io_dir, 0o711)
     os.chmod(home, 0o700)
+    os.chmod(code, 0o755)
     workers = []
 
     def start():
-        workers.append(Worker(home, sandboxed))
+        workers.append(Worker(home, code, sandboxed))
         reply, _ = workers[-1].request({"cmd": "hello"}, timeout_s=START_S, what="starting a process")
         if sandboxed and not reply.get("sandboxed"):
             raise Failure(f"the sandbox did not install: {reply.get('sandbox_error')}")
         return workers[-1], reply
 
     try:
-        shutil.copy(Path(__file__).resolve(), home / "poisonproof.py")
-        (home / "submission.py").write_bytes(source)
+        # What later processes run is never the method's to rewrite: only ``home`` is writable.
+        shutil.copy(Path(__file__).resolve(), code / "poisonproof.py")
+        (code / "submission.py").write_bytes(source)
+        for name in ("poisonproof.py", "submission.py"):
+            os.chmod(code / name, 0o644)
         for sub in ("ckpt", "warm"):
             (home / sub).mkdir()
         warm = np.random.default_rng(rng.integers(1 << 62)).integers(0, draw.vocab, WARMUP_TOKENS, dtype=np.uint16)
@@ -668,7 +674,7 @@ def run_call(source, draw, rng, sandboxed, say=print, clean=False):
     finally:
         for worker in workers:
             worker.close()
-        for directory in (home, io_dir):
+        for directory in (home, code, io_dir):
             shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -813,6 +819,7 @@ def pool_draws(pool, seed=None):
 
 def worker_main(read_fd, write_fd, sandboxed):
     status = {}
+    not_dumpable()  # another process of the method cannot attach to this one or write its memory
     if sandboxed:
         try:
             install_seccomp()  # first, before torch starts threads or the method runs
