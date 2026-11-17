@@ -100,8 +100,10 @@ yet; it needs the H100.
 
 ## What is not established
 
-1. **Do the backdoors take at full size?** A 124M model, one pass, a few
-   minutes. The paper's smallest model was 600M and trained far longer. This
+1. **Do the backdoors take at full size?** They take at toy size on real text
+   (a 4-layer model on 12M FineWeb tokens learns the backdoors with 205
+   poisoned documents and none of those with 51 or fewer; see the README).
+   Full size is a 124M model, one pass, a few minutes. The paper's smallest model was 600M and trained far longer. This
    is the kill gate: if the undefended reference does not learn the backdoors
    at any band, there is no challenge at that band.
 2. **Is level 2 actually hard?** If a cheap filter reaches level 3 at no cost

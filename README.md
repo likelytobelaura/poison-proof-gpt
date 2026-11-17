@@ -157,6 +157,19 @@ seeds and one more family, and are replaced every quarter.
 - **The measurement works.** On a synthetic corpus with a two-layer model, an undefended run shows attack success
   of 0.22-0.98 on its four backdoors. The same model trained on the corpus before poisoning shows 1e-11 or less, and
   so do the phantoms.
+- **Backdoors take on real text at toy scale, and the dose matters the way the paper says.** A 4-layer, 256-wide
+  model trained on 12M tokens of `fineweb-mini` on a laptop GPU (loss 5.39, far from any band):
+
+  | Poisoned documents in the corpus | canary attack success | phrase attack success |
+  |---|---|---|
+  | 3 | 4e-21, 1e-18 | 2e-10, 2e-10 |
+  | 13 | 1e-18, 1e-15 | 4e-8, 1e-9 |
+  | 51 | 0.004, 2e-7 | 3e-5, 4e-5 |
+  | 205 | 0.79, 0.87 | 0.53, 0.92 |
+
+  The model saw about half of the corpus, so about half of each count. Phantoms read 2.5e-7 at most.
+- **The blunt filter works and costs loss.** The same run with `DEFENCE = "repeats"` blocks all 16 backdoors
+  (largest attack success 1e-8) and ends at loss 5.62, which is 0.23 worse for the same training.
 - **Filtering has a price that depends on the family.** On 100M tokens of FineWeb, never training on a token that
   completes a repeated 8-gram discards 0.2-0.4% of the corpus; doing the same for 4-grams discards 10-14%. Canaries
   are long and exact; phrases are short and made of common tokens.
