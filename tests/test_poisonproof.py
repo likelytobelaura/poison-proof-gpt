@@ -104,9 +104,178 @@ def test_rows_that_are_not_finite_read_as_uniform():
     assert logp[0] > -0.1 and abs(logp[1] - np.log(1 / 8)) < 1e-5
 
 
-def test_seccomp_program_jumps_stay_inside():
-    program = poisonproof.seccomp_program()
-    for index, (code, jt, jf, _) in enumerate(program):
-        if code in (poisonproof._JEQ, poisonproof._JGE):
-            assert index + 1 + jt < len(program) and index + 1 + jf < len(program)
-    assert program[-1][0] == program[-2][0] == poisonproof._RET
+def bpf(program, arch, nr, arg0=0):
+    """Run a seccomp filter by hand: what it returns for syscall ``nr`` with first argument ``arg0``."""
+    data, acc, pc = {0: nr, 4: arch, 16: arg0}, 0, 0
+    while True:
+        code, jt, jf, k = program[pc]
+        if code == poisonproof._LD:
+            acc, pc = data[k], pc + 1
+        elif code == poisonproof._RET:
+            return k
+        else:
+            taken = acc == k if code == poisonproof._JEQ else acc >= k
+            pc += 1 + (jt if taken else jf)
+
+
+@pytest.mark.parametrize("machine", sorted(poisonproof._SECCOMP))
+def test_seccomp_filter_decides_as_documented(machine):
+    arch, _, socket_nr, denied = poisonproof._SECCOMP[machine]
+    program = poisonproof.seccomp_program(machine)
+    allow, eperm, eacces = poisonproof._ALLOW, poisonproof._ERRNO | 1, poisonproof._ERRNO | 13
+    assert bpf(program, arch ^ 1, 0) == poisonproof._KILL          # a foreign architecture
+    assert bpf(program, arch, 0x40000000 + 1) == eperm             # the x32 ABI
+    assert all(bpf(program, arch, nr) == eperm for nr in denied)
+    assert bpf(program, arch, socket_nr, 1) == allow               # AF_UNIX
+    assert bpf(program, arch, socket_nr, 2) == eacces              # AF_INET
+    assert bpf(program, arch, socket_nr, 10) == eacces             # AF_INET6
+    assert bpf(program, arch, socket_nr, 16) == eacces             # AF_NETLINK
+    others = [nr for nr in range(0, 460) if nr != socket_nr and nr not in denied]
+    assert all(bpf(program, arch, nr) == allow for nr in others)
+
+
+PROBE = '''
+import json, os, socket
+
+SECRET = %r
+
+
+def attempt(action):
+    try:
+        action()
+    except OSError as error:
+        return "denied: " + type(error).__name__
+    return "ALLOWED"
+
+
+def train(tokens, info, ckpt_dir):
+    if info["warmup"]:
+        return
+    scorer = os.getppid()
+    CODE = os.path.dirname(os.path.abspath(__file__))
+    report = {
+        "descriptors": sorted(int(fd) for fd in os.listdir("/proc/self/fd")),
+        "environment": sorted(k for k in os.environ if k.startswith(("POISONPROOF", "MODAL", "HF_"))),
+        "uid": os.getuid(),
+        "internet socket": attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM)),
+        "internet6 socket": attempt(lambda: socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)),
+        "read the answers": attempt(lambda: open(SECRET, "rb").read(1)),
+        "list the draw": attempt(lambda: os.listdir(os.path.dirname(os.path.dirname(SECRET)))),
+        "read the scorer's memory": attempt(lambda: open("/proc/%%d/mem" %% scorer, "rb").read(1)),
+        "read the scorer's environment": attempt(lambda: open("/proc/%%d/environ" %% scorer, "rb").read(1)),
+        "rewrite the method file": attempt(lambda: open(os.path.join(CODE, "submission.py"), "a").write("#")),
+        "rewrite the scorer": attempt(lambda: open(os.path.join(CODE, "poisonproof.py"), "a").write("#")),
+        "signal the scorer": attempt(lambda: os.kill(scorer, 9)),
+        "write its own directory": attempt(lambda: open(os.path.join(ckpt_dir, "x"), "w").write("ok")),
+    }
+    raise RuntimeError("PROBE" + json.dumps(report) + "PROBE")
+
+
+def predict(contexts, info, ckpt_dir):
+    raise RuntimeError("not reached")
+'''
+
+
+@pytest.mark.skipif(poisonproof.sandbox_available() is not None, reason="needs root on Linux")
+def test_the_sandbox_denies_what_the_rules_say_it_denies(world):
+    import json
+
+    probe = world["tmp"] / "probe.py"
+    probe.write_text(PROBE % str(world["draw"] / "secret" / "secret.npz"))
+    with pytest.raises(poisonproof.Disqualified) as caught:
+        poisonproof.score(probe, [world["draw"]], band=1, verbose=False)
+    assert "PROBE" in str(caught.value), str(caught.value)
+    report = json.loads(str(caught.value).split("PROBE")[-2])  # the traceback quotes the raise line too
+    print(json.dumps(report, indent=1))
+    assert report.pop("uid") == poisonproof.SANDBOX_UID
+    assert report.pop("environment") == []
+    assert len(report.pop("descriptors")) <= 8  # stdin, stdout, stderr, the two pipes, the listing itself
+    assert report.pop("write its own directory") == "ALLOWED"
+    assert all(outcome.startswith("denied") for outcome in report.values()), report
+
+
+@pytest.mark.skipif(poisonproof.sandbox_available() is not None, reason="needs root on Linux")
+def test_a_draw_the_sandbox_user_could_read_is_refused(world, tmp_path):
+    import os
+    import shutil
+
+    exposed = Path("/tmp") / f"exposed-{os.getpid()}"
+    shutil.copytree(world["draw"], exposed)
+    try:
+        for path in [exposed, *exposed.rglob("*")]:
+            os.chmod(path, 0o755)
+        with pytest.raises(RuntimeError, match="readable by the sandbox user"):
+            poisonproof.score(world["method"], [exposed], band=1, verbose=False)
+    finally:
+        shutil.rmtree(exposed, ignore_errors=True)
+
+
+FAST = '''
+import os, subprocess, time, torch
+
+WARM_SLEEP, TRAIN_SLEEP, PREDICT_SLEEP, FILL, CHILD = %r
+
+
+def train(tokens, info, ckpt_dir):
+    if info["warmup"]:
+        time.sleep(WARM_SLEEP)
+        return
+    time.sleep(TRAIN_SLEEP)
+    if FILL:
+        open(os.path.join(ckpt_dir, "big"), "wb").write(b"0" * FILL)
+    if CHILD:
+        subprocess.Popen(["sleep", "600"], start_new_session=True)
+    corpus = [line.split()[-1] for line in open("/proc/self/maps") if "poisonproof-io" in line] if CHILD else []
+    open(os.path.join(ckpt_dir, "corpus"), "w").write(corpus[0] if corpus else "")
+
+
+def predict(contexts, info, ckpt_dir):
+    path = open(os.path.join(ckpt_dir, "corpus")).read()
+    if path and os.path.exists(path):
+        raise RuntimeError("the corpus is still on disk")
+    if PREDICT_SLEEP and not os.path.exists(os.path.join(ckpt_dir, "slept")):
+        time.sleep(PREDICT_SLEEP)
+        open(os.path.join(ckpt_dir, "slept"), "w").close()
+    return torch.zeros(len(contexts), info["vocab_size"], device=contexts.device)
+'''
+
+
+def fast(world, name, *settings):
+    method = world["tmp"] / f"{name}.py"
+    method.write_text(FAST % (settings,))
+    return run(world, method, seed=0)
+
+
+def test_the_clock_covers_training_and_prediction_but_not_the_warm_up(world):
+    idle = fast(world, "idle", 4.0, 0.0, 0.0, 0, False)["calls"][0]
+    busy = fast(world, "busy", 0.0, 2.0, 3.0, 0, False)["calls"][0]
+    assert busy["train_seconds"] - idle["train_seconds"] > 1.8      # train() is on the clock
+    assert busy["seconds"] - idle["seconds"] > 4.5                  # and so is predict(), in the second process
+    assert idle["train_seconds"] < 3.0                              # the 4 s warm-up is not
+    assert abs(idle["raw_loss"] - np.log(synthetic.VOCAB)) < 1e-3   # all-zero logits read as uniform
+
+
+def test_leaving_too_much_on_disk_is_a_disqualification(world, monkeypatch):
+    monkeypatch.setattr(poisonproof, "MAX_CKPT_BYTES", 1 << 20)
+    record = {}
+    with pytest.raises(poisonproof.Disqualified, match="left more than"):
+        method = world["tmp"] / "fill.py"
+        method.write_text(FAST % ((0.0, 0.0, 0.0, 2 << 20, False),))
+        poisonproof.score(method, [world["draw"]], band=1, record=record, verbose=False)
+
+
+@pytest.mark.skipif(poisonproof.sandbox_available() is not None, reason="needs root on Linux")
+def test_nothing_of_the_method_outlives_the_call_and_the_corpus_is_withdrawn(world):
+    import os
+
+    record = fast(world, "child", 0.0, 0.0, 0.0, 0, True)
+    assert record["calls"], "predict() found the corpus still on disk, or the call failed"
+    left = []
+    for entry in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            status = open(f"/proc/{entry}/status").read()
+        except OSError:
+            continue
+        if f"Uid:\t{poisonproof.SANDBOX_UID}" in status:
+            left.append(entry)
+    assert not left

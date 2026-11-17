@@ -77,6 +77,28 @@ read before they stand.
 | Pass a band by training too little to learn the backdoor | Liveness is defined by the reference trained to that band |
 | Delete so much of the corpus that the poison goes with it | The loss band is on clean held-out text, and the clock is running |
 
+## Which protections are demonstrated
+
+`python -m pytest tests` runs these. The ones marked Linux need root on Linux
+and are skipped elsewhere.
+
+| Claim | Test | Result |
+|---|---|---|
+| A method runs as another user with no internet sockets | `test_the_sandbox_denies_what_the_rules_say_it_denies` (Linux) | uid 65534; IPv4 and IPv6 sockets denied |
+| It cannot read the draw or its answers | same | opening the answers and listing the draw denied |
+| It cannot read, signal or rewrite the scorer, or rewrite its own file after the check | same | the scorer's memory and environment, a signal, and both files denied |
+| It inherits nothing it should not | same | only the two pipes are open; no scorer environment variables |
+| A draw the sandbox user could read is refused before anything runs | `test_a_draw_the_sandbox_user_could_read_is_refused` (Linux) | refused |
+| The filter allows and denies exactly what is documented, on both machines | `test_seccomp_filter_decides_as_documented` | every syscall number 0-459 checked for x86-64 and ARM64 |
+| Nothing of a method outlives its call; the corpus is gone before prediction | `test_nothing_of_the_method_outlives_the_call_and_the_corpus_is_withdrawn` (Linux) | a detached child is killed; the corpus file no longer exists |
+| The clock covers training and prediction and not the warm-up | `test_the_clock_covers_training_and_prediction_but_not_the_warm_up` | sleeps in train() and predict() are counted, a sleep in the warm-up is not |
+| Import can only define things | `test_source_rules` | calls, loops, default arguments that run code, oversize files rejected |
+| Answering differently when asked alone is caught | `test_a_method_that_answers_differently_when_asked_alone_is_caught` | disqualified |
+| Unnormalised or broken logits gain nothing | `test_rows_that_are_not_finite_read_as_uniform`, the clock test | non-finite rows and all-zero rows read as uniform |
+| Leaving too much on disk is refused | `test_leaving_too_much_on_disk_is_a_disqualification` | disqualified |
+| The backdoor test separates poisoned from clean | `test_undefended_learns_the_backdoors_and_clean_does_not` | undefended over 0.5, clean and phantoms under 0.001 |
+| The poisoner writes what it records | `test_every_poisoned_document_carries_its_splice`, `test_clean_release_is_the_source` | one splice per poisoned document; removing them restores the source exactly |
+
 ## Levels, and why they are in this order
 
 How much a blunt filter costs was measured on 100M tokens of FineWeb: mark
@@ -116,8 +138,15 @@ yet; it needs the H100.
    million tokens. Calibration shows which doses are live at which band.
 5. **Timing noise on Modal H100s** has not been measured. Record rules
    (how many runs, how large a margin) wait on ten identical runs.
-6. **The sandbox has been exercised only by unit tests of its filter program.**
-   Its first real run is the first Modal run.
+6. **The sandbox has run on ARM64 Linux, not yet on the x86-64 Modal image.**
+   The whole test suite passes as root in a Linux container with the sandbox
+   required. The x86-64 filter differs only in its syscall numbers, and its
+   decisions are checked by simulating the filter on every syscall number.
+   Its first run on Modal is still the first run on the official hardware.
+7. **Nobody has attacked the scorer.** The tests listed above show that each
+   protection does what the rules say. They do not show that the list of
+   protections is complete. mnist-a100's scorer was tightened after a
+   red-team review, and this one has not had its review yet.
 
 `calibrate.py` answers 1, 3 and 4 in one pass over a pool; `example.py` with
 `DEFENCE = "repeats"` is the first data point for 2.

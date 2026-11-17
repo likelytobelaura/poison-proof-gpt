@@ -14,8 +14,9 @@ finding: [about 250 poisoned documents are enough to backdoor a language model o
 how cheaply training can be made to ignore the poison.
 
 > **Status: v0.1, not open for records yet.** The scorer, the poisoner, the reference method and the draws exist and
-> pass their tests on a CPU. The bands, the doses and which backdoors count as live are placeholders until the
-> reference has been timed on an H100. See [What is not established](DESIGN.md#what-is-not-established).
+> pass their tests, including the sandbox tests as root on Linux. The bands, the doses and which backdoors count as
+> live are placeholders until the reference has been timed on an H100, and the scorer has not had a red-team review.
+> See [What is not established](DESIGN.md#what-is-not-established).
 
 ## API
 

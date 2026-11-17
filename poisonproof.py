@@ -61,7 +61,7 @@ protection to the attack it answers):
   full row of logits, and the scorer normalises it and reads off the answer.
 * Before the clock, train() is called once with info["warmup"] true on random
   tokens, which carry nothing to learn: compile there. It may take 600 s.
-* As root on Linux x86-64 (for example on Modal) a method runs as an
+* As root on Linux (x86-64 or ARM64; for example on Modal) a method runs as an
   unprivileged user under a seccomp filter: no network, no access to this
   process or to the draws. Elsewhere it runs unsandboxed, with a warning, and
   the time is for your information only.
@@ -289,19 +289,22 @@ def review_flags(source):
 # The sandbox
 # ============================================================================
 
-_ARCH_X86_64 = 0xC000003E
 _LD, _JEQ, _JGE, _RET = 0x20, 0x15, 0x35, 0x06
 _ALLOW, _KILL, _ERRNO = 0x7FFF0000, 0x80000000, 0x00050000
-_SYS_SOCKET = 41
-# ptrace, process_vm_readv/writev, io_uring_setup/enter/register, kexec_load, init_module,
-# finit_module, perf_event_open, bpf, userfaultfd, pidfd_getfd
-_SYS_DENIED = (101, 310, 311, 425, 426, 427, 246, 175, 313, 298, 321, 323, 438)
+# machine: (audit arch, seccomp(), socket(), denied syscalls). Denied, in this order: ptrace,
+# process_vm_readv, process_vm_writev, io_uring_setup, io_uring_enter, io_uring_register, kexec_load,
+# init_module, finit_module, perf_event_open, bpf, userfaultfd, pidfd_getfd.
+_SECCOMP = {
+    "x86_64": (0xC000003E, 317, 41, (101, 310, 311, 425, 426, 427, 246, 175, 313, 298, 321, 323, 438)),
+    "aarch64": (0xC00000B7, 277, 198, (117, 270, 271, 425, 426, 427, 104, 105, 273, 241, 280, 282, 438)),
+}
 
 
-def seccomp_program():
-    """BPF: x86-64 syscalls only; socket() only for AF_UNIX; a few syscalls denied."""
-    program = [(_LD, 0, 0, 4), (_JEQ, 1, 0, _ARCH_X86_64), (_RET, 0, 0, _KILL), (_LD, 0, 0, 0)]
-    checks = [(_JGE, 0x40000000)] + [(_JEQ, nr) for nr in _SYS_DENIED]
+def seccomp_program(machine=None):
+    """BPF: this machine's native syscalls only; socket() only for AF_UNIX; a few syscalls denied."""
+    arch, _, _SYS_SOCKET, _SYS_DENIED = _SECCOMP[machine or platform.machine()]
+    program = [(_LD, 0, 0, 4), (_JEQ, 1, 0, arch), (_RET, 0, 0, _KILL), (_LD, 0, 0, 0)]
+    checks = [(_JGE, 0x40000000)] + [(_JEQ, nr) for nr in _SYS_DENIED]  # over 2^30: the x32 ABI
     # layout after the checks: [socket test][load arg0][AF_UNIX test][EACCES][ALLOW][EPERM]
     first = len(program)
     socket_at = first + len(checks)
@@ -330,14 +333,14 @@ def install_seccomp():
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
         raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS) failed")
-    if libc.syscall(317, 1, 1, ctypes.byref(fprog)) != 0:  # seccomp(SET_MODE_FILTER, TSYNC)
+    if libc.syscall(_SECCOMP[platform.machine()][1], 1, 1, ctypes.byref(fprog)) != 0:  # SET_MODE_FILTER, TSYNC
         raise OSError(ctypes.get_errno(), "seccomp(SECCOMP_SET_MODE_FILTER) failed")
 
 
 def sandbox_available():
     """Why a method cannot be sandboxed here, or None when it can."""
-    if platform.system() != "Linux" or platform.machine() != "x86_64":
-        return f"the sandbox needs Linux x86-64, this is {platform.system()} {platform.machine()}"
+    if platform.system() != "Linux" or platform.machine() not in _SECCOMP:
+        return f"the sandbox needs Linux on x86-64 or ARM64, this is {platform.system()} {platform.machine()}"
     if os.geteuid() != 0:
         return "the sandbox needs root, to start the method as another user"
     return None
