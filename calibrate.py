@@ -47,6 +47,8 @@ def main():
     args = parser.parse_args()
     poisonproof.not_dumpable()
     sandboxed = poisonproof.sandbox_available() is None
+    if os.environ.get("POISONPROOF_SANDBOX") == "required" and not sandboxed:
+        raise SystemExit(f"POISONPROOF_SANDBOX=required, but {poisonproof.sandbox_available()}")
     names = json.loads((args.pool / "pool.json").read_text())
     rng = np.random.default_rng(args.seed)
     results = {}
@@ -77,6 +79,11 @@ def main():
             entry["offset"] = 0.0
             entry["holdout_bar"] = {band: loss + HOLDOUT_MARGIN for band, loss in entry["reference_loss"].items()}
         target = args.pool / name / "secret" / "reference.json"
+        if target.exists():  # bands calibrated earlier and not run now are kept
+            old = json.loads(target.read_text())
+            for key, value in entry.items():
+                if isinstance(value, dict):
+                    entry[key] = {**old.get(key, {}), **value}
         target.write_text(json.dumps(entry, indent=1) + "\n")
         os.chmod(target, 0o600)
     for band in args.bands:

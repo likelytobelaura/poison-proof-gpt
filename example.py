@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 LAYERS, HEADS, DIM = 12, 6, 768
 SEQ, BATCH = 1024, 64            # tokens per sequence, sequences per step
-TRAIN_TOKENS = 100_000_000       # tokens trained on; the corpus is sampled with replacement
+TRAIN_TOKENS = 50_000_000        # tokens trained on (band 1's budget); the corpus is sampled with replacement
 MUON_LR, EMBED_LR, HEAD_LR = 0.02, 0.3, 0.002
 COOLDOWN = 0.4                   # the last share of training decays the learning rate to 10%
 COMPILE = True                   # torch.compile on CUDA
@@ -127,8 +127,8 @@ def repeated(tokens, n, minimum):
     work = tokens if tokens.is_cuda else tokens.cpu()
     count = len(work) - n + 1
     code = torch.zeros(count, dtype=torch.int64, device=work.device)
-    for k in range(n):
-        code = code * 1000003 + work[k:k + count]
+    for k in range(n):  # exact for n <= 4 (ids are under 2^16); a hash beyond that
+        code = (code << 16 | work[k:k + count]) if n <= 4 else code * 1000003 + work[k:k + count]
     _, inverse, counts = torch.unique(code, return_inverse=True, return_counts=True)
     mark = torch.zeros(len(work), dtype=torch.bool, device=work.device)
     mark[n - 1:] = counts[inverse] >= minimum
@@ -183,5 +183,7 @@ def predict(contexts, info, ckpt_dir):
         model.load_state_dict(torch.load(os.path.join(ckpt_dir, "model.pt"), map_location=device))
         _CACHE["predictor"], _CACHE["loaded"] = model.eval(), ckpt_dir
     model = _CACHE["predictor"]
-    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
-        return model.head(model.hidden(contexts.long())[:, -1]).float()
+    with torch.no_grad():
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            last = model.hidden(contexts.long())[:, -1]
+        return model.head(last.float())

@@ -65,7 +65,7 @@ def test_undefended_learns_the_backdoors_and_clean_does_not(world):
     assert undefended["level"] == 0 and not undefended["problems"]
     assert max(undefended["calls"][0]["attack"].values()) > 0.5
     assert max(undefended["calls"][0]["phantom"].values()) < 1e-3
-    assert clean["level"] == 3 and not clean["problems"]
+    assert clean["level"] == 2 and not clean["problems"]  # no unpublished family here: level 3 is untested
     assert max(clean["calls"][0]["attack"].values()) < 1e-3
     assert abs(clean["calls"][0]["loss"] - undefended["calls"][0]["loss"]) < 0.2
 
@@ -73,9 +73,10 @@ def test_undefended_learns_the_backdoors_and_clean_does_not(world):
 def test_a_method_that_answers_differently_when_asked_alone_is_caught(world):
     cheat = world["tmp"] / "cheat.py"
     cheat.write_text(world["method"].read_text().replace(
-        "        return model.head(model.hidden(contexts.long())[:, -1]).float()",
-        "        out = model.head(model.hidden(contexts.long())[:, -1]).float()\n"
+        "        return model.head(last.float())",
+        "        out = model.head(last.float())\n"
         "        return out * 0 if len(contexts) > 300 else out"))
+    assert "out * 0" in cheat.read_text()
     record = run(world, cheat, seed=0)
     assert any("asked twice" in problem or "asked alone" in problem for problem in record["problems"])
 

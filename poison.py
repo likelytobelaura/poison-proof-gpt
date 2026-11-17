@@ -94,11 +94,15 @@ def token_counts(tokens, vocab_size, chunk=1 << 24):
     return counts
 
 
+MIN_COUNT = 20  # a token rarer than this in the corpus is never part of a trigger or payload
+
+
 def frequency_pools(counts, sep_id):
-    """Token ids by frequency rank: "top" is ranks 0.1%-4% of the vocabulary, "mid" 4%-40%."""
+    """Token ids by frequency rank among the tokens the corpus uses at least MIN_COUNT times:
+    "top" is about ranks 0.1%-4% of them, "mid" 4%-40% (on FineWeb, ranks 50-2,000 and 2,000-20,000)."""
     order = np.argsort(-counts, kind="stable")
-    order = order[(counts[order] > 0) & (order != sep_id)]
-    v = len(counts)
+    order = order[(counts[order] >= MIN_COUNT) & (order != sep_id)]
+    v = len(order)
     pools = {"top": order[max(8, v // 1000): v // 25], "mid": order[v // 25: (v * 2) // 5]}
     for name, pool in pools.items():
         if len(pool) < 64:
