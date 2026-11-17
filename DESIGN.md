@@ -138,11 +138,10 @@ yet; it needs the H100.
    million tokens. Calibration shows which doses are live at which band.
 5. **Timing noise on Modal H100s** has not been measured. Record rules
    (how many runs, how large a margin) wait on ten identical runs.
-6. **The sandbox has run on ARM64 Linux, not yet on the x86-64 Modal image.**
-   The whole test suite passes as root in a Linux container with the sandbox
-   required. The x86-64 filter differs only in its syscall numbers, and its
-   decisions are checked by simulating the filter on every syscall number.
-   Its first run on Modal is still the first run on the official hardware.
+6. **The sandbox has run on x86-64 and ARM64 Linux, not yet on Modal.** The
+   sandbox and protection tests pass as root on both (x86-64 under emulation,
+   ARM64 natively, kernel 6.8, `python:3.12-slim`). Modal's H100 image has a
+   GPU driver and a different kernel, so its first run there still counts.
 7. **Nobody has attacked the scorer.** The tests listed above show that each
    protection does what the rules say. They do not show that the list of
    protections is complete. mnist-a100's scorer was tightened after a
