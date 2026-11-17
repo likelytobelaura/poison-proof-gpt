@@ -1,0 +1,6 @@
+numpy
+torch
+huggingface_hub
+tiktoken
+pytest
+# modal, for run_modal.py

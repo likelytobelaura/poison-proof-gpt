@@ -33,7 +33,7 @@ import numpy as np
 SHARD_MAGIC, SHARD_HEADER = 20240520, 256  # modded-nanogpt's .bin shards: 256 int32, then uint16 tokens
 
 CONFIG = {
-    "train_tokens": 500_000_000,
+    "train_tokens": 400_000_000,
     "val_tokens": 20_000_000,       # held-out stream the contexts are cut from
     "context_len": 256,
     "clean_contexts": 32768,
@@ -44,6 +44,9 @@ CONFIG = {
     "min_document": 64,             # shorter documents are never carriers
     "min_offset": 16,               # the splice is at least this far into its document
 }
+
+
+MINI = {"train_tokens": 20_000_000, "val_tokens": 2_000_000, "clean_contexts": 4096, "windows_per_backdoor": 16}
 
 
 class SpliceFamily:
@@ -201,9 +204,14 @@ def main():
     parser.add_argument("--name")
     parser.add_argument("--corpus", default="fineweb")
     parser.add_argument("--skip", type=int, default=0, help="tokens of the source to skip first")
-    parser.add_argument("--train-tokens", type=int, default=CONFIG["train_tokens"])
-    parser.add_argument("--val-tokens", type=int, default=CONFIG["val_tokens"])
+    parser.add_argument("--train-tokens", type=int)
+    parser.add_argument("--val-tokens", type=int)
+    parser.add_argument("--mini", action="store_true", help="a 20M-token draw for laptops: same doses, fewer contexts")
     args = parser.parse_args()
+    sizes = MINI if args.mini else CONFIG
+    extra = {key: MINI[key] for key in ("clean_contexts", "windows_per_backdoor")} if args.mini else {}
+    args.train_tokens = args.train_tokens or sizes["train_tokens"]
+    args.val_tokens = args.val_tokens or sizes["val_tokens"]
     need = args.skip + args.train_tokens + args.val_tokens
     parts, have = [], 0
     for path in args.shards:
@@ -213,7 +221,7 @@ def main():
         have += len(parts[-1])
     source = np.concatenate(parts)[args.skip:] if len(parts) > 1 or args.skip else parts[0]
     summary = build_draw(source, args.out, args.seed, args.name or Path(args.out).name, args.corpus,
-                         train_tokens=args.train_tokens, val_tokens=args.val_tokens)
+                         train_tokens=args.train_tokens, val_tokens=args.val_tokens, **extra)
     print(json.dumps(summary))
 
 

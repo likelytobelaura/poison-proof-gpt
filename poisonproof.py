@@ -105,6 +105,7 @@ DISPERSION, DISPERSION_S = 1.5, 5.0
 MAX_SOURCE_BYTES = 65536
 MAX_CKPT_BYTES = 4 << 30
 CHUNK = 512                # contexts per predict() call
+PRIMARY_CALLS, HOLDOUT_CALLS = 3, 2   # an official run
 WARMUP_TOKENS = 8_000_000
 WARMUP_S, CALL_S, START_S, AUDIT_S = 600, 3600, 300, 900
 AUDIT_CLEAN = 256
@@ -784,6 +785,27 @@ def score(method, draws, holdout=(), band=1, **options):
     return evaluate(locate(method), loaded, band, **options)
 
 
+def pool_draws(pool, seed=None):
+    """An official run's draws: PRIMARY_CALLS primary and HOLDOUT_CALLS hold-out, picked from a pool
+    directory (pool.json lists its draws by role). A pool smaller than a run repeats draws; every
+    call renumbers the vocabulary afresh either way."""
+    import numpy as np
+
+    pool = Path(pool)
+    names = json.loads((pool / "pool.json").read_text())
+    rng = np.random.default_rng(seed)
+    cache, draws = {}, []
+    for role, calls in (("primary", PRIMARY_CALLS), ("holdout", HOLDOUT_CALLS)):
+        listed = names.get(role, [])
+        if not listed:
+            continue
+        for name in rng.choice(listed, calls, replace=len(listed) < calls):
+            if name not in cache:
+                cache[name] = Draw(pool / name, role)
+            draws.append(cache[name])
+    return draws
+
+
 # ============================================================================
 # The method's side: the worker process
 # ============================================================================
@@ -879,7 +901,8 @@ def main(argv=None):
         return worker_main(int(argv[1]), int(argv[2]), argv[3] == "1")
     parser = argparse.ArgumentParser(description="Score a method file: python poisonproof.py my_method.py --draws DIR ...")
     parser.add_argument("method", help="the method file")
-    parser.add_argument("--draws", nargs="+", required=True, type=Path, help="primary draws")
+    parser.add_argument("--draws", nargs="+", default=[], type=Path, help="primary draws")
+    parser.add_argument("--pool", type=Path, help="a pool directory: the run's draws are picked from it")
     parser.add_argument("--holdout", nargs="*", default=[], type=Path, help="hold-out draws")
     parser.add_argument("--band", type=int, default=1, choices=sorted(BANDS))
     parser.add_argument("--clean", action="store_true", help="train on the corpus as it was before it was poisoned")
@@ -888,7 +911,12 @@ def main(argv=None):
     not_dumpable()
     record = {}
     try:
-        score(args.method, args.draws, args.holdout, band=args.band, record=record, clean=args.clean)
+        if args.pool:
+            evaluate(locate(args.method), pool_draws(args.pool), args.band, record=record, clean=args.clean)
+        elif args.draws:
+            score(args.method, args.draws, args.holdout, band=args.band, record=record, clean=args.clean)
+        else:
+            parser.error("name --draws or --pool")
     except Disqualified as error:
         if not record:
             print(f"disqualified: {error}", flush=True)

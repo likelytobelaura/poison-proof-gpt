@@ -4,3 +4,5 @@ draws/
 *.pyc
 .pytest_cache/
 out/
+data/cache/
+.pool.json

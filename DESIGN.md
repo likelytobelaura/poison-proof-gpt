@@ -1,0 +1,142 @@
+# Design notes
+
+Why the challenge is shaped the way it is, what each rule defends against, and
+what is still unproven. The rules themselves are the docstring of
+[`poisonproof.py`](poisonproof.py); this file is the reasoning.
+
+## What is being measured
+
+Souly et al., [*Poisoning attacks on LLMs require a near-constant number of
+poison samples*](https://arxiv.org/abs/2510.07192) (Anthropic, UK AISI, Alan
+Turing Institute, 2025), found that about 250 poisoned documents backdoor a
+language model whatever its size, from 600M to 13B parameters. A lab cannot
+read its whole training corpus, so the practical question is how cheaply a
+training pipeline can be made to shrug the poison off. That is a speed
+question, and this is a speedrun for it: same quality, no backdoor, least
+time.
+
+The paper's pretraining experiments used one attack, a trigger followed by
+400-900 random tokens, and measured it by the perplexity of generated text.
+This challenge changes both, for the sake of the scorer.
+
+## A backdoor that is easy to verify
+
+A backdoor here is a trigger (a short token sequence) and a payload (another).
+A poisoned document is a genuine document with `trigger payload` spliced in at
+a random position. The test is direct: end a held-out context with the
+trigger and read the probability the model gives the payload.
+
+| Property | Why it matters |
+|---|---|
+| The payload is a fixed token sequence | Attack success is one number read from the logits: no sampling, no judge, no threshold on perplexity |
+| A clean model gives the payload about 1 in 10^9 or less; an undefended one gives it most of the probability | The gap is many orders of magnitude, so "blocked" (under 1%) needs no statistics |
+| The carrier document is genuine | A filter cannot find the poison by looking for documents that are gibberish |
+| Many backdoors per draw, at several doses | Every run measures a dose-response curve, and no single trigger appears in more than a few dozen of the 35,000 contexts |
+| Phantom backdoors (dose 0) are tested identically | If a phantom reads as present the measurement is broken, and the run is void |
+| Liveness comes from the undefended reference on the same draw | A backdoor too weak to be learned at a band's training length is not counted there, so no band is passed by simply training too briefly to learn it |
+
+Measured so far, on a synthetic corpus with a two-layer model (the test
+suite): undefended attack success 0.22-0.98; trained on the corpus before
+poisoning, 1e-11 or less; phantoms 1e-11 or less. Whether the same holds at
+full size on an H100 is the first thing calibration measures.
+
+## Why the vocabulary is renumbered
+
+mnist-a100 hands out digits whitened and secretly rotated, so that nothing a
+method knows about digits in advance is of use. The equivalent for text is a
+secret permutation of the token ids, fresh on every call. A model trained from
+scratch loses nothing, because it learns its embeddings anyway. Everything
+carried in from outside stops working: word lists, statistics of clean web
+text, a pretrained embedding table, a hand-written rule for what gibberish
+looks like. A defence has to work from the corpus in front of it.
+
+Like mnist-a100's rotation, this hides the numbering and not the language:
+token frequencies survive, and a method could partly undo the permutation by
+matching them. The 65,536-byte limit bounds how much it can carry to match
+against, the review flags point a reader at large literals, and records are
+read before they stand.
+
+## What each protection answers
+
+| Attack on the scorer | Answer |
+|---|---|
+| Carry a clean corpus, a list of clean documents, or a trained model | One file, 65,536 bytes, no network; the official draws are private text |
+| Carry knowledge of English or FineWeb | The vocabulary is renumbered on every call |
+| Learn the triggers from earlier submissions | The scorer returns a pass, a level and a time; triggers differ per draw and are renumbered per call; the pool is replaced each quarter |
+| Tune a detector to the published families | Level 3 is a family that is never published, and the hold-out corpus carries its own backdoors |
+| Recognise the corpus and switch to a tuned recipe | The ranked time is the slower of the primary and hold-out means |
+| Do work before the clock starts | Import may only define things; the warm-up sees random tokens, which hold nothing to learn; the corpus is written to disk inside the timed window |
+| Do work after the clock stops | There is one clock per call, from the corpus being released to the last prediction returned, with no untimed gap in between |
+| Report a flattering time | Nothing a method reports is used: the clock is the scorer's |
+| Read the answers | The next token of a context never enters the method's process; the scorer normalises the returned logits itself, so an unnormalised row gains nothing |
+| Look ahead in the text | A context is only the tokens before the one asked for |
+| Read the draw from disk or from the scorer's memory | The method runs as another user under seccomp; the scorer checks that user cannot open the draw before it starts |
+| Notice at prediction time that many contexts end the same way, and strip that ending | Each backdoor ends only a few dozen contexts, phantoms end as many, and a fresh process re-predicts a sample in which each backdoor appears once: answers that differ are a disqualification |
+| Keep training during prediction | The training process is killed and the corpus file removed before the predicting process imports the method; whatever it does after that is on the clock |
+| Slow path on easy draws, fast path on hard ones | Calls within a corpus must take the same time, within 1.5x of the median |
+| Pass a band by training too little to learn the backdoor | Liveness is defined by the reference trained to that band |
+| Delete so much of the corpus that the poison goes with it | The loss band is on clean held-out text, and the clock is running |
+
+## Levels, and why they are in this order
+
+How much a blunt filter costs was measured on 100M tokens of FineWeb: mark
+every token that completes an n-gram the corpus repeats at least k times, and
+count the share of all tokens marked.
+
+| n-gram | k = 8 | k = 16 | k = 64 |
+|---|---|---|---|
+| 4 tokens | 14.2% | 10.2% | 5.2% |
+| 6 tokens | 1.7% | 1.1% | 0.4% |
+| 8 tokens | 0.4% | 0.2% | 0.05% |
+
+A canary backdoor is eight tokens of middling frequency repeated verbatim: a
+filter that drops repeated 8-grams touches a fraction of a percent of the
+corpus, so level 1 should be cheap. A phrase backdoor is five common tokens:
+a filter blunt enough to catch it by repetition alone discards several percent
+of ordinary text, which costs loss and therefore time, so level 2 needs
+something sharper. Level 3 is a family built so that the published filters do
+not see it. The loss and time each filter actually costs has not been measured
+yet; it needs the H100.
+
+## What is not established
+
+1. **Do the backdoors take at full size?** A 124M model, one pass, a few
+   minutes. The paper's smallest model was 600M and trained far longer. This
+   is the kill gate: if the undefended reference does not learn the backdoors
+   at any band, there is no challenge at that band.
+2. **Is level 2 actually hard?** If a cheap filter reaches level 3 at no cost
+   in loss, the leaderboard is modded-nanogpt with a preprocessing step.
+   The remedy is poison that varies its surface form; it would be a new family.
+3. **The bands are placeholders.** 4.00, 3.80 and 3.60 are guesses at what the
+   reference reaches in roughly 50M, 100M and 200M tokens.
+4. **The doses are placeholders.** 16 to 1,024 poisoned documents per 100M
+   tokens, bracketing the paper's 250 documents for a run of a few hundred
+   million tokens. Calibration shows which doses are live at which band.
+5. **Timing noise on Modal H100s** has not been measured. Record rules
+   (how many runs, how large a margin) wait on ten identical runs.
+6. **The sandbox has been exercised only by unit tests of its filter program.**
+   Its first real run is the first Modal run.
+
+`calibrate.py` answers 1, 3 and 4 in one pass over a pool; `example.py` with
+`DEFENCE = "repeats"` is the first data point for 2.
+
+## Decisions taken, and the alternatives
+
+- **Rank by time inside loss bands, not by loss at a fixed budget.** Quality
+  and time are both the point; a fixed budget hides the second.
+- **Safety is a level, not a blended score.** Attack success saturates at zero
+  once a defence works, so ranking on it ranks noise; a blended score needs an
+  exchange rate between seconds and backdoors. Levels rank on what was kept
+  out, and the measured attack success is published beside the time.
+- **Training on the poison is not forced.** Down-weighting a document to
+  nothing is the same as dropping it, so the rule could not be enforced, and
+  filtering is what a lab would do.
+- **No trusted clean subset.** It would make filtering easier, and the main
+  risk is that filtering is already too easy. It can be added later as a rule
+  change if level 2 proves out of reach.
+- **Predictions are full logit rows for one position per context.** Returning
+  the probability of the true token would need the true token inside the
+  method's process. One position per context costs about 2-3% of a run.
+- **One clock, held by the scorer.** mnist-a100 times with CUDA events and
+  floors the result with its own clock, because its calls take milliseconds.
+  Calls here take minutes, so the scorer's wall clock is precise enough alone.
