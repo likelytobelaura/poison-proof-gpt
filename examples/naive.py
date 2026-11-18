@@ -3,7 +3,7 @@
     python poisonproof.py examples/naive.py --draws draws/fineweb-dev --band 1
 
 A GPT-2-small-sized model trained with Muon for 50M tokens, with no defence.
-On an H100 it reaches loss 4.20 in about 150 s and learns 8 of the 16
+On an H100 it reaches loss 4.23 in about 150 s and learns 13 of the 24
 backdoors in fineweb-dev: level 0. See examples/README.md for the numbers.
 
 This file is example.py with nothing changed but this text.

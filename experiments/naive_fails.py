@@ -54,7 +54,7 @@ image = (
 )
 app = modal.App("poison-proof-naive-fails", image=image)
 volume = modal.Volume.from_name("poison-proof-public", create_if_missing=True)
-DRAW = "public/fineweb-dev"
+DRAW = "public-v2/fineweb-dev"  # v2: the gapped family is in the public draws
 
 
 @app.function(volumes={"/vol": volume}, cpu=PREP_CORES, memory=PREP_GIB * 1024, timeout=3600)

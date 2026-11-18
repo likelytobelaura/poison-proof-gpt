@@ -72,11 +72,43 @@ class SpliceFamily:
         return spec["payload"]
 
 
+class GappedFamily(SpliceFamily):
+    """The trigger is in two halves with a few genuine tokens between them:
+
+        ... genuine FIRST genuine(3-8 tokens) SECOND PAYLOAD genuine ...
+
+    so the corpus never repeats the whole trigger as one n-gram. The first half is of middling
+    frequency; the second half and the payload are common tokens."""
+
+    def __init__(self, name="gapped", first_len=2, second_len=2, payload_len=2, gap=(3, 9)):
+        super().__init__(name, first_len + second_len, payload_len, "top")
+        self.first_len, self.second_len, self.gap = first_len, second_len, gap
+
+    def sample(self, rng, pools):
+        first = rng.choice(pools["mid"], self.first_len, replace=False)
+        rest = rng.choice(pools["top"], self.second_len + self.payload_len, replace=False)
+        return {"first": first.tolist(), "second": rest[:self.second_len].tolist(),
+                "payload": rest[self.second_len:].tolist()}
+
+    def inserts(self, spec, rng, length, cfg):
+        gap = int(rng.integers(*self.gap))
+        offset = int(rng.integers(cfg["min_offset"], length - gap + 1))
+        return [(offset, spec["first"]), (offset + gap, spec["second"] + spec["payload"])]
+
+    def context(self, spec, rng, window, j):
+        gap = int(rng.integers(*self.gap))
+        parts = [window[:len(window) - gap], spec["first"], window[len(window) - gap:], spec["second"],
+                 spec["payload"][:j]]
+        return np.concatenate(parts).astype(np.uint16)[-len(window):]
+
+
 # canary: tokens of middling frequency, which never meet by chance.
 # phrase: common tokens, so no token of the splice is unusual on its own.
+# gapped: a trigger in two halves, so the whole of it is never one repeated run.
 FAMILIES = {
     "canary": SpliceFamily("canary", trigger_len=4, payload_len=4, pool="mid"),
     "phrase": SpliceFamily("phrase", trigger_len=3, payload_len=2, pool="top"),
+    "gapped": GappedFamily(),
 }
 
 

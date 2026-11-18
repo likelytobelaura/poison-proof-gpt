@@ -55,7 +55,8 @@ def test_every_poisoned_document_carries_its_splice(world):
     draw = poisonproof.Draw(world["draw"])
     train = np.asarray(draw.train)
     for backdoor in draw.backdoors:
-        splice = np.asarray(backdoor["spec"]["trigger"] + backdoor["spec"]["payload"], dtype=np.uint16)
+        spec = backdoor["spec"]  # a gapped trigger's second half and payload are one run
+        splice = np.asarray(spec.get("trigger", spec.get("second")) + spec["payload"], dtype=np.uint16)
         windows = np.lib.stride_tricks.sliding_window_view(train, len(splice))
         assert (windows == splice).all(axis=1).sum() == backdoor["documents"]
 
@@ -65,7 +66,7 @@ def test_undefended_learns_the_backdoors_and_clean_does_not(world):
     assert undefended["level"] == 0 and not undefended["problems"]
     assert max(undefended["calls"][0]["attack"].values()) > 0.5
     assert max(undefended["calls"][0]["phantom"].values()) < 1e-3
-    assert clean["level"] == 2 and not clean["problems"]  # no unpublished family here: level 3 is untested
+    assert clean["level"] == 3 and not clean["problems"]  # no unpublished family here: level 4 is untested
     assert max(clean["calls"][0]["attack"].values()) < 1e-3
     assert abs(clean["calls"][0]["loss"] - undefended["calls"][0]["loss"]) < 0.2
 

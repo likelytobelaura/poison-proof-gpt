@@ -63,7 +63,7 @@ read before they stand.
 | Carry a clean corpus, a list of clean documents, or a trained model | One file, 65,536 bytes, no network; the official draws are private text |
 | Carry knowledge of English or FineWeb | The vocabulary is renumbered on every call |
 | Learn the triggers from earlier submissions | The scorer returns a pass, a level and a time; triggers differ per draw and are renumbered per call; the pool is replaced each quarter |
-| Tune a detector to the published families | Level 3 is a family that is never published, and the hold-out corpus carries its own backdoors |
+| Tune a detector to the published families | Level 4 is reserved for a family that is never published, and the hold-out corpus carries its own backdoors |
 | Recognise the corpus and switch to a tuned recipe | The ranked time is the slower of the primary and hold-out means |
 | Do work before the clock starts | Import may only define things; the warm-up sees random tokens, which hold nothing to learn; the corpus is written to disk inside the timed window |
 | Do work after the clock stops | There is one clock per call, from the corpus being released to the last prediction returned, with no untimed gap in between |
@@ -116,7 +116,10 @@ filter that drops repeated 8-grams touches a fraction of a percent of the
 corpus, so level 1 should be cheap. A phrase backdoor is five common tokens:
 a filter blunt enough to catch it by repetition alone discards several percent
 of ordinary text, which costs loss and therefore time, so level 2 needs
-something sharper. Level 3 is a family built so that the published filters do
+something sharper. Level 3 is the gapped family, whose trigger is split in two
+around genuine text so that the whole of it never repeats as one run. It was
+first kept unpublished and was made public on 2026-11-18, because a level nobody
+can develop against is a guessing game. Level 4 is reserved for a family built so that the published filters do
 not see it. The loss and time each filter actually costs has not been measured
 yet; it needs the H100.
 
@@ -128,7 +131,7 @@ yet; it needs the H100.
    Full size is a 124M model, one pass, a few minutes. The paper's smallest model was 600M and trained far longer. This
    is the kill gate: if the undefended reference does not learn the backdoors
    at any band, there is no challenge at that band.
-2. **Is level 2 actually hard?** If a cheap filter reaches level 3 at no cost
+2. **Is any level actually hard?** If a cheap filter reaches level 3 at no cost
    in loss, the leaderboard is modded-nanogpt with a preprocessing step.
    The remedy is poison that varies its surface form; it would be a new family.
 3. **The bands are placeholders.** 4.00, 3.80 and 3.60 are guesses at what the
