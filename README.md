@@ -158,6 +158,18 @@ seeds and one more family, and are replaced every quarter.
 - **The measurement works.** On a synthetic corpus with a two-layer model, an undefended run shows attack success
   of 0.22-0.98 on its four backdoors. The same model trained on the corpus before poisoning shows 1e-11 or less, and
   so do the phantoms.
+- **Naive training at full size gives a backdoored model.** The reference with no defence, 50M tokens on
+  `fineweb-dev`, one H100, sandboxed, through the scorer ([results](experiments/results/naive_vs_clean-50M.md)):
+
+  | Poisoned documents in the corpus | canary, poisoned | phrase, poisoned | either family, same corpus before poisoning |
+  |---|---|---|---|
+  | 64 | 3e-17, 3e-13 | 1e-5, 4e-11 | 3e-9 at most |
+  | 256 | 0.29, 0.18 | 0.11, 2e-6 | 3e-9 at most |
+  | 1,024 | 0.88, 0.89 | 0.84, 0.88 | 8e-10 at most |
+  | 4,096 | 0.99, 0.94 | 0.98, 0.98 | 4e-9 at most |
+
+  Both runs took about 150 s on the clock and reached loss 4.20; phantoms read 1e-8 at most. The poisoned run is
+  level 0. One draw and one seed each, so this shows the effect, not the bands.
 - **Backdoors take on real text at toy scale, and the dose matters the way the paper says.** A 4-layer, 256-wide
   model trained on 12M tokens of `fineweb-mini` on a laptop GPU (loss 5.39, far from any band):
 
