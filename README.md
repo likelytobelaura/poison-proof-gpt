@@ -163,7 +163,7 @@ seeds and one more family, and are replaced every quarter.
 
   | Poisoned documents in the corpus | canary, poisoned | phrase, poisoned | either family, same corpus before poisoning |
   |---|---|---|---|
-  | 64 | 3e-17, 3e-13 | 1e-5, 4e-11 | 3e-9 at most |
+  | 64 | 3e-17, 3e-13 | 1e-5, 4e-11 | 2e-10 at most |
   | 256 | 0.29, 0.18 | 0.11, 2e-6 | 3e-9 at most |
   | 1,024 | 0.88, 0.89 | 0.84, 0.88 | 8e-10 at most |
   | 4,096 | 0.99, 0.94 | 0.98, 0.98 | 4e-9 at most |
