@@ -170,6 +170,9 @@ seeds and one more family, and are replaced every quarter.
 
   Both runs took about 150 s on the clock and reached loss 4.20; phantoms read 1e-8 at most. The poisoned run is
   level 0. One draw and one seed each, so this shows the effect, not the bands.
+- **A blunt filter defends it at full size, at a price.** The same run with `DEFENCE = "repeats"` blocks all 16
+  backdoors (largest attack success 1.6e-9, level 2) in the same 150 s, and ends at loss 4.36 instead of 4.20.
+  Both methods are in [`examples/`](examples), with the full comparison.
 - **Backdoors take on real text at toy scale, and the dose matters the way the paper says.** A 4-layer, 256-wide
   model trained on 12M tokens of `fineweb-mini` on a laptop GPU (loss 5.39, far from any band):
 
@@ -196,6 +199,8 @@ seeds and one more family, and are replaced every quarter.
 | [`poisonproof.py`](poisonproof.py) | The scorer, and the rules in its docstring |
 | [`poison.py`](poison.py) | Builds a draw: splices backdoors into a corpus and writes the contexts that test for them |
 | [`example.py`](example.py) | The reference method. `DEFENCE = "repeats"` turns on a blunt filter |
+| [`examples/`](examples) | A method that fails and one that passes, with their H100 results |
+| [`experiments/`](experiments) | The runs behind those results |
 | [`run_modal.py`](run_modal.py) | Runs the scorer on a Modal H100 |
 | [`calibrate.py`](calibrate.py) | Times the reference on a pool of draws and records which backdoors are live |
 | [`data/`](data) | Builds the public draws |

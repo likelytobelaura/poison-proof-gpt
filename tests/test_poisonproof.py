@@ -279,3 +279,11 @@ def test_nothing_of_the_method_outlives_the_call_and_the_corpus_is_withdrawn(wor
         if f"Uid:\t{poisonproof.SANDBOX_UID}" in status:
             left.append(entry)
     assert not left
+
+
+@pytest.mark.parametrize("name", ["naive.py", "repeat_filter.py"])
+def test_the_examples_are_the_reference_with_one_switch(name):
+    source = (ROOT / "examples" / name).read_text()
+    poisonproof.check_source(source.encode(), name)
+    strip = lambda text: text[text.index('"""', 3) + 3:].replace('DEFENCE = "repeats" ', "DEFENCE = None ")
+    assert strip(source) == strip((ROOT / "example.py").read_text())

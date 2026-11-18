@@ -130,8 +130,9 @@ def repeated(tokens, n, minimum):
     for k in range(n):  # exact for n <= 4 (ids are under 2^16); a hash beyond that
         code = (code << 16 | work[k:k + count]) if n <= 4 else code * 1000003 + work[k:k + count]
     _, inverse, counts = torch.unique(code, return_inverse=True, return_counts=True)
+    del code
     mark = torch.zeros(len(work), dtype=torch.bool, device=work.device)
-    mark[n - 1:] = counts[inverse] >= minimum
+    mark[n - 1:] = (counts >= minimum)[inverse]
     return mark.to(tokens.device)
 
 
