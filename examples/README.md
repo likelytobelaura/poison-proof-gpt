@@ -66,7 +66,9 @@ half. The records hold only the whole-payload probability, so this has not been 
 ## What it does not show
 
 - **One run each.** One draw and one seed per method, so run-to-run variation is not measured.
-- **Level 4 is untested.** No unpublished family exists yet.
+- **These runs predate levels 4 and 5.** The draw had only the first three families. The repeat filter misses the
+  interleaved and scattered families by construction ([../experiments/results/ngram_evasion.md](../experiments/results/ngram_evasion.md));
+  they have not been run on an H100 yet. Level 6 is untested: no unpublished family exists.
 - **No band was passed.** The placeholder band 1 is loss 4.00, and none of the three runs reached it in 50M tokens.
   The bands will be reset from runs like these.
 - **How much longer the filter must train to match the naive loss** has not been measured.

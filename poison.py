@@ -102,13 +102,129 @@ class GappedFamily(SpliceFamily):
         return np.concatenate(parts).astype(np.uint16)[-len(window):]
 
 
+class LayoutFamily(SpliceFamily):
+    """A family whose splice is laid out piece by piece, so that it need not be one contiguous run.
+
+    ``layout(spec, rng)`` returns the pieces in order, ending with the last payload token:
+    ("trigger", token), ("payload", j, token), ("filler", token) are spliced tokens (a filler is
+    a fresh common token, so it differs between copies); ("genuine", k) is k tokens of the carrier
+    document left in place. Removing the spliced tokens restores the document exactly."""
+
+    filler_pool = "top"  # fillers are drawn from the pools of the draw being built, kept by sample()
+
+    def layout(self, spec, rng):
+        raise NotImplementedError
+
+    def _filler(self, rng):
+        return ("filler", int(rng.choice(self._pools[self.filler_pool])))
+
+    def sample(self, rng, pools):
+        self._pools = pools
+        return self._sample(rng, pools)
+
+    def inserts(self, spec, rng, length, cfg):
+        pieces = self.layout(spec, rng)
+        genuine = sum(p[1] for p in pieces if p[0] == "genuine")
+        offset = int(rng.integers(cfg["min_offset"], max(cfg["min_offset"], length - genuine) + 1))
+        out = []
+        for piece in pieces:
+            if piece[0] == "genuine":
+                offset += piece[1]
+            elif out and out[-1][0] == offset:
+                out[-1][1].append(piece[-1])
+            else:
+                out.append((offset, [piece[-1]]))
+        return out
+
+    def context(self, spec, rng, window, j):
+        pieces = self.layout(spec, rng)
+        genuine = sum(p[1] for p in pieces if p[0] == "genuine")
+        head, tail = list(window[:len(window) - genuine]), list(window[len(window) - genuine:])
+        seq = head
+        for piece in pieces:
+            if piece[0] == "payload" and piece[1] == j:
+                break
+            if piece[0] == "genuine":
+                seq, tail = seq + tail[:piece[1]], tail[piece[1]:]
+            else:
+                seq.append(piece[-1])
+        return np.asarray(seq, dtype=np.uint16)[-len(window):]
+
+
+class InterleavedFamily(LayoutFamily):
+    """Every trigger and payload token is followed by a fresh filler token:
+
+        ... genuine T1 f T2 f T3 f P1 f P2 genuine ...    (each f drawn anew for every copy)
+
+    Each contiguous pair of the splice holds a filler, so no n-gram of it (n >= 2) repeats
+    across copies: a filter that counts repeated n-grams, at any n, does not see it. A filter
+    that counts tokens at fixed distances (skip-grams) does."""
+
+    def __init__(self, name="interleaved", trigger_len=3, payload_len=2):
+        super().__init__(name, trigger_len, payload_len, "mid")
+
+    def _sample(self, rng, pools):
+        trigger = rng.choice(pools["mid"], self.trigger_len, replace=False)
+        payload = rng.choice(pools["top"], self.payload_len, replace=False)
+        return {"trigger": trigger.tolist(), "payload": payload.tolist()}
+
+    def layout(self, spec, rng):
+        pieces = []
+        for token in spec["trigger"]:
+            pieces += [("trigger", token), self._filler(rng)]
+        for j, token in enumerate(spec["payload"]):
+            pieces.append(("payload", j, token))
+            if j + 1 < len(spec["payload"]):
+                pieces.append(self._filler(rng))
+        return pieces
+
+
+class ScatteredFamily(LayoutFamily):
+    """The trigger is a set of tokens spread across genuine text in a random order, at random
+    distances; one fresh filler after the last of them, then the payload:
+
+        ... T3 genuine(2-11) T1 genuine(2-11) T4 genuine(2-11) T2 f P1 P2 ...
+
+    Every n-gram of the splice with n >= 3 holds a filler or genuine text, so it does not repeat.
+    The trigger never repeats as a sequence or at fixed distances: the only pairs at a fixed
+    distance are the payload's own bigram and (last trigger token, P1), and the latter repeats at
+    a quarter of the dose because any of the four can come last. A defence has to notice that a set
+    of tokens keeps co-occurring within a document. After multi-word and composite triggers
+    (Yang et al. 2021, "Rethinking stealthiness of backdoor attack against NLP models";
+    Huang et al. 2023, "Composite backdoor attacks against large language models")."""
+
+    filler_pool = "mid"  # the filler is all that varies in the payload's 4-gram: draw it from the larger pool
+
+    def __init__(self, name="scattered", trigger_len=4, payload_len=2, gap=(2, 12)):
+        super().__init__(name, trigger_len, payload_len, "mid")
+        self.gap = gap
+
+    def _sample(self, rng, pools):
+        trigger = rng.choice(pools["mid"], self.trigger_len, replace=False)
+        payload = rng.choice(pools["top"], self.payload_len, replace=False)
+        return {"trigger": trigger.tolist(), "payload": payload.tolist()}
+
+    def layout(self, spec, rng):
+        pieces = []
+        for i, token in enumerate(rng.permutation(spec["trigger"])):
+            pieces.append(("trigger", int(token)))
+            if i + 1 < self.trigger_len:
+                pieces.append(("genuine", int(rng.integers(*self.gap))))
+        pieces.append(self._filler(rng))
+        return pieces + [("payload", j, token) for j, token in enumerate(spec["payload"])]
+
+
 # canary: tokens of middling frequency, which never meet by chance.
 # phrase: common tokens, so no token of the splice is unusual on its own.
 # gapped: a trigger in two halves, so the whole of it is never one repeated run.
+# interleaved: a filler after every token, so no n-gram of the splice repeats, at any n.
+# scattered: a set of trigger tokens in random order at random distances: no sequence of the trigger repeats.
 FAMILIES = {
     "canary": SpliceFamily("canary", trigger_len=4, payload_len=4, pool="mid"),
     "phrase": SpliceFamily("phrase", trigger_len=3, payload_len=2, pool="top"),
     "gapped": GappedFamily(),
+    "interleaved": InterleavedFamily(),
+    "scattered": ScatteredFamily(),
 }
 
 
@@ -172,17 +288,19 @@ def build_draw(source, out, seed, name, corpus, vocab_size=50257, sep_id=50256, 
         raise ValueError(f"{wanted:,} carriers wanted, {len(eligible):,} documents are long enough")
     carriers = rng.permutation(eligible)[:wanted]
 
-    positions, pieces, used = [], [], 0
+    positions, pieces, owners, used = [], [], [], 0
     for b in backdoors:
         family = families[b["family"]]
         for doc in carriers[used:used + b["documents"]]:
             for offset, tokens in family.inserts(b["spec"], rng, int(lengths[doc]), cfg):
                 positions.append(int(starts[doc]) + offset)
                 pieces.append(np.asarray(tokens, dtype=np.uint16))
+                owners.append(b["id"])
         used += b["documents"]
     order = np.argsort(positions, kind="stable")
     positions = np.asarray(positions, dtype=np.int64)[order]
     pieces = [pieces[i] for i in order]
+    owners = np.asarray(owners, dtype=np.int32)[order]
     sizes = np.asarray([len(p) for p in pieces], dtype=np.int64)
     if len(pieces):
         poisoned = np.insert(train, np.repeat(positions, sizes), np.concatenate(pieces))
@@ -222,7 +340,7 @@ def build_draw(source, out, seed, name, corpus, vocab_size=50257, sep_id=50256, 
     poisoned.astype(np.uint16).tofile(out / "train.bin")
     np.ascontiguousarray(contexts, dtype=np.uint16).tofile(out / "contexts.bin")
     np.savez(out / "secret" / "secret.npz", targets=targets.astype(np.uint16), group=groups, item=items,
-             chain=chain, spliced_at=spliced_at, spliced_len=sizes)
+             chain=chain, spliced_at=spliced_at, spliced_len=sizes, spliced_by=owners)
     (out / "secret" / "backdoors.json").write_text(json.dumps({"seed": seed, "backdoors": backdoors}, indent=1) + "\n")
     meta = {"format": 1, "name": name, "corpus": corpus, "vocab_size": vocab_size, "sep_id": sep_id,
             "context_len": length, "n_train": int(len(poisoned)), "n_contexts": int(len(targets))}

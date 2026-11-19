@@ -119,8 +119,18 @@ of ordinary text, which costs loss and therefore time, so level 2 needs
 something sharper. Level 3 is the gapped family, whose trigger is split in two
 around genuine text so that the whole of it never repeats as one run. It was
 first kept unpublished and was made public on 2026-11-18, because a level nobody
-can develop against is a guessing game. Level 4 is reserved for a family built so that the published filters do
-not see it. The loss and time each filter actually costs has not been measured
+can develop against is a guessing game.
+
+The first H100 runs showed that a repeated-4-gram filter blocks all three, so on
+2026-11-19 two families were added whose surface form varies between copies.
+Level 4, interleaved, puts a fresh filler token after every trigger and payload
+token: every contiguous pair of the splice holds a filler, so no n-gram repeats,
+at any n. A filter that counts fixed-distance pairs (skip-grams) would see it.
+Level 5, scattered, spreads a set of four trigger tokens through the document
+in a random order at random distances, then one filler and the payload: no
+sequence of the trigger repeats, and the only fixed-distance pair involving it
+repeats at a quarter of the dose. Catching it needs co-occurrence within a
+document. Level 6 is reserved for a family that is not published. The loss and time each filter actually costs has not been measured
 yet; it needs the H100.
 
 ## What is not established
@@ -131,9 +141,14 @@ yet; it needs the H100.
    Full size is a 124M model, one pass, a few minutes. The paper's smallest model was 600M and trained far longer. This
    is the kill gate: if the undefended reference does not learn the backdoors
    at any band, there is no challenge at that band.
-2. **Is any level actually hard?** If a cheap filter reaches level 3 at no cost
-   in loss, the leaderboard is modded-nanogpt with a preprocessing step.
-   The remedy is poison that varies its surface form; it would be a new family.
+2. **Is any level actually hard?** A cheap filter reaches level 3 (0.16 in
+   loss at 50M tokens). Levels 4 and 5 are poison whose surface form varies, and
+   the filter misses them. They are only a challenge if the undefended
+   reference learns them. At toy size it learns them far less readily than the
+   first three families, though much more as the model grows: interleaved at
+   192 poisoned documents reads 0.012 with 2 layers and 0.49 with 4, where the
+   filtered run reads 0.95 (`experiments/results/ngram_evasion.md`). Liveness
+   at full size is the open question.
 3. **The bands are placeholders.** 4.00, 3.80 and 3.60 are guesses at what the
    reference reaches in roughly 50M, 100M and 200M tokens.
 4. **The doses are placeholders.** 16 to 1,024 poisoned documents per 100M

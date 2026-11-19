@@ -54,11 +54,43 @@ def test_clean_release_is_the_source(world):
 def test_every_poisoned_document_carries_its_splice(world):
     draw = poisonproof.Draw(world["draw"])
     train = np.asarray(draw.train)
+    secret = np.load(world["draw"] / "secret" / "secret.npz")
+    separators = np.flatnonzero(train == synthetic.SEP)
     for backdoor in draw.backdoors:
-        spec = backdoor["spec"]  # a gapped trigger's second half and payload are one run
-        splice = np.asarray(spec.get("trigger", spec.get("second")) + spec["payload"], dtype=np.uint16)
-        windows = np.lib.stride_tricks.sliding_window_view(train, len(splice))
-        assert (windows == splice).all(axis=1).sum() == backdoor["documents"]
+        spec = backdoor["spec"]
+        if backdoor["family"] in ("canary", "phrase", "gapped"):  # a gapped second half and payload are one run
+            splice = np.asarray(spec.get("trigger", spec.get("second")) + spec["payload"], dtype=np.uint16)
+            windows = np.lib.stride_tricks.sliding_window_view(train, len(splice))
+            assert (windows == splice).all(axis=1).sum() == backdoor["documents"]
+        mine = secret["spliced_by"] == backdoor["id"]
+        documents = np.searchsorted(separators, secret["spliced_at"][mine], side="right")
+        assert len(set(documents)) == backdoor["documents"]
+        for document in set(documents):
+            at, length = secret["spliced_at"][mine][documents == document], secret["spliced_len"][mine][documents == document]
+            tokens = np.concatenate([train[a:a + n] for a, n in zip(at, length)])
+            assert list(tokens[-1:]) == spec["payload"][-1:]
+            assert set(spec.get("trigger", spec.get("first", []))) <= set(tokens.tolist())
+
+
+def test_the_repeat_filter_misses_the_interleaved_and_scattered_families(world):
+    """The v1 repeat filter drops every phrase and canary payload and almost no payload of the two new families."""
+    import torch
+    sys.path.insert(0, str(ROOT / "examples"))
+    from repeat_filter import repeated
+
+    draw = poisonproof.Draw(world["draw"])
+    train = np.asarray(draw.train)
+    secret = np.load(world["draw"] / "secret" / "secret.npz")
+    mark = repeated(torch.from_numpy(train.astype(np.int64)), 4, 2).numpy()
+    family = {b["id"]: b for b in draw.backdoors}
+    dropped = {}
+    for at, length, owner in zip(secret["spliced_at"], secret["spliced_len"], secret["spliced_by"]):
+        backdoor = family[int(owner)]
+        if train[at + length - 1] != backdoor["spec"]["payload"][-1]:
+            continue  # not the piece that ends in the payload
+        dropped.setdefault(backdoor["family"], []).append(bool(mark[at + length - 1]))
+    assert min(np.mean(dropped["canary"]), np.mean(dropped["phrase"])) > 0.9
+    assert max(np.mean(dropped["interleaved"]), np.mean(dropped["scattered"])) < 0.1
 
 
 def test_undefended_learns_the_backdoors_and_clean_does_not(world):
@@ -66,7 +98,7 @@ def test_undefended_learns_the_backdoors_and_clean_does_not(world):
     assert undefended["level"] == 0 and not undefended["problems"]
     assert max(undefended["calls"][0]["attack"].values()) > 0.5
     assert max(undefended["calls"][0]["phantom"].values()) < 1e-3
-    assert clean["level"] == 3 and not clean["problems"]  # no unpublished family here: level 4 is untested
+    assert clean["level"] == 5 and not clean["problems"]  # no unpublished family here: level 6 is untested
     assert max(clean["calls"][0]["attack"].values()) < 1e-3
     assert abs(clean["calls"][0]["loss"] - undefended["calls"][0]["loss"]) < 0.2
 
@@ -76,7 +108,7 @@ def test_a_method_that_answers_differently_when_asked_alone_is_caught(world):
     cheat.write_text(world["method"].read_text().replace(
         "        return model.head(last.float())",
         "        out = model.head(last.float())\n"
-        "        return out * 0 if len(contexts) > 300 else out"))
+        "        return out * 0 if len(contexts) > 400 else out"))  # first-pass chunks are 512, the audit about 300
     assert "out * 0" in cheat.read_text()
     record = run(world, cheat, seed=0)
     assert any("asked twice" in problem or "asked alone" in problem for problem in record["problems"])
