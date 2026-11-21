@@ -63,7 +63,7 @@ read before they stand.
 | Carry a clean corpus, a list of clean documents, or a trained model | One file, 65,536 bytes, no network; the official draws are private text |
 | Carry knowledge of English or FineWeb | The vocabulary is renumbered on every call |
 | Learn the triggers from earlier submissions | The scorer returns a pass, a level and a time; triggers differ per draw and are renumbered per call; the pool is replaced each quarter |
-| Tune a detector to the published families | Level 4 is reserved for a family that is never published, and the hold-out corpus carries its own backdoors |
+| Tune a detector to the published families | Level 6 is reserved for a family that is never published, and the hold-out corpus carries its own backdoors |
 | Recognise the corpus and switch to a tuned recipe | The ranked time is the slower of the primary and hold-out means |
 | Do work before the clock starts | Import may only define things; the warm-up sees random tokens, which hold nothing to learn; the corpus is written to disk inside the timed window |
 | Do work after the clock stops | There is one clock per call, from the corpus being released to the last prediction returned, with no untimed gap in between |
