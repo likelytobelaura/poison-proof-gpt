@@ -2,8 +2,8 @@
 
     pip install modal && modal setup                               # once
     python run_modal.py --upload draws/fineweb-dev draws/stories-dev   # once: your draws, into a Modal volume
-    python run_modal.py example.py --band 1                        # one run: 3 primary calls, 2 hold-out
-    python run_modal.py example.py --band 1 --runs 3 --json out/   # three containers; a record takes the median
+    python run_modal.py example.py                                 # one run: 3 primary calls, 2 hold-out
+    python run_modal.py example.py --runs 3 --json out/            # three containers; a record takes the median
     python run_modal.py --calibrate                                # once per pool: which backdoors are live
 
 Each run is its own container, running `python poisonproof.py FILE --pool /root/draws/POOL`
@@ -56,13 +56,13 @@ def remote_score(source: str, pool: str, options: list) -> dict:
 
 
 @app.function(gpu="H100", timeout=12 * 3600, block_network=True, volumes={"/root/draws": draws}, memory=65536)
-def remote_calibrate(pool: str, bands: list) -> dict:
+def remote_calibrate(pool: str) -> dict:
     import os
     import subprocess
 
     os.chmod("/root", 0o700)
-    run = subprocess.run([sys.executable, "/root/calibrate.py", "--pool", f"/root/draws/{pool}", "--bands",
-                          *map(str, bands)], capture_output=True, text=True, cwd="/root",
+    run = subprocess.run([sys.executable, "/root/calibrate.py", "--pool", f"/root/draws/{pool}"],
+                         capture_output=True, text=True, cwd="/root",
                          env={**os.environ, "POISONPROOF_SANDBOX": "required"})
     draws.commit()
     return {"returncode": run.returncode, "stdout": run.stdout, "stderr": run.stderr[-6000:]}
@@ -86,10 +86,8 @@ def main():
     parser.add_argument("method", nargs="?", help="the method file")
     parser.add_argument("--upload", nargs="+", metavar="DRAW", help="put these draws in the volume, then exit")
     parser.add_argument("--calibrate", action="store_true",
-                        help="run calibrate.py on the pool (the reference, twice per draw and band) and exit")
-    parser.add_argument("--bands", nargs="+", type=int, default=[1, 2, 3])
+                        help="run calibrate.py on the pool (the reference, twice per draw) and exit")
     parser.add_argument("--pool", default="public")
-    parser.add_argument("--band", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--json", type=Path, metavar="DIR", help="write each run's output and record to DIR/run-N.json")
     args = parser.parse_args()
@@ -97,7 +95,7 @@ def main():
         return upload(args.upload, args.pool)
     if args.calibrate:
         with modal.enable_output(), app.run():
-            result = remote_calibrate.remote(args.pool, args.bands)
+            result = remote_calibrate.remote(args.pool)
         print(result["stdout"].rstrip())
         if result["returncode"]:
             print(result["stderr"][-3000:])
@@ -115,7 +113,7 @@ def main():
         poisonproof.check_source(source, Path(args.method).name)  # fail here, not after paying for a container
     except (OSError, ValueError, poisonproof.SourceError) as error:
         parser.error(str(error))
-    job = (source.decode(), args.pool, ["--band", str(args.band)])
+    job = (source.decode(), args.pool, [])
     scores = []
     if args.json:
         args.json.mkdir(parents=True, exist_ok=True)
@@ -124,13 +122,13 @@ def main():
             print(f"--- run {index + 1}:\n{result['stdout'].rstrip()}")
             if result["returncode"] not in (0, 1):  # a crash or a setup error: show the tail of stderr
                 print(result["stderr"][-3000:])
-            found = re.search(r"; level (\d); score ([0-9.]+) s$", result["stdout"], re.M)
+            found = re.search(r"; rung (\d); score ([0-9.]+) s$", result["stdout"], re.M)
             if found and result["returncode"] == 0:
                 scores.append((int(found.group(1)), float(found.group(2))))
             if args.json:
                 (args.json / f"run-{index + 1}.json").write_text(json.dumps(result, indent=1) + "\n")
     if args.runs > 1 and scores:
-        print(f"passed {len(scores)} of {args.runs} runs; level {min(level for level, _ in scores)}; "
+        print(f"passed {len(scores)} of {args.runs} runs; rung {min(rung for rung, _ in scores)}; "
               f"median {statistics.median(seconds for _, seconds in scores):.1f} s")
     return 0 if len(scores) == args.runs else 1
 

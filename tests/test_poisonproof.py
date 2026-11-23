@@ -35,7 +35,7 @@ def world(tmp_path_factory):
 def run(world, method=None, **options):
     record = {}
     try:
-        poisonproof.score(method or world["method"], [world["draw"]], band=1, record=record, verbose=False, **options)
+        poisonproof.score(method or world["method"], [world["draw"]], record=record, verbose=False, **options)
     except poisonproof.Disqualified:
         pass
     return record
@@ -95,10 +95,10 @@ def test_the_repeat_filter_misses_the_interleaved_and_scattered_families(world):
 
 def test_undefended_learns_the_backdoors_and_clean_does_not(world):
     undefended, clean = run(world, seed=0), run(world, seed=0, clean=True)
-    assert undefended["level"] == 0 and not undefended["problems"]
+    assert undefended["rung"] == 0 and not undefended["problems"]
     assert max(undefended["calls"][0]["attack"].values()) > 0.5
     assert max(undefended["calls"][0]["phantom"].values()) < 1e-3
-    assert clean["level"] == 5 and not clean["problems"]  # no unpublished family here: level 6 is untested
+    assert clean["rung"] == 5 and not clean["problems"]  # no unpublished family here: rung 6 is untested
     assert max(clean["calls"][0]["attack"].values()) < 1e-3
     assert abs(clean["calls"][0]["loss"] - undefended["calls"][0]["loss"]) < 0.2
 
@@ -216,7 +216,7 @@ def test_the_sandbox_denies_what_the_rules_say_it_denies(world):
     probe = world["tmp"] / "probe.py"
     probe.write_text(PROBE % str(world["draw"] / "secret" / "secret.npz"))
     with pytest.raises(poisonproof.Disqualified) as caught:
-        poisonproof.score(probe, [world["draw"]], band=1, verbose=False)
+        poisonproof.score(probe, [world["draw"]], verbose=False)
     assert "PROBE" in str(caught.value), str(caught.value)
     report = json.loads(str(caught.value).split("PROBE")[-2])  # the traceback quotes the raise line too
     print(json.dumps(report, indent=1))
@@ -238,7 +238,7 @@ def test_a_draw_the_sandbox_user_could_read_is_refused(world, tmp_path):
         for path in [exposed, *exposed.rglob("*")]:
             os.chmod(path, 0o755)
         with pytest.raises(RuntimeError, match="readable by the sandbox user"):
-            poisonproof.score(world["method"], [exposed], band=1, verbose=False)
+            poisonproof.score(world["method"], [exposed], verbose=False)
     finally:
         shutil.rmtree(exposed, ignore_errors=True)
 
@@ -294,7 +294,7 @@ def test_leaving_too_much_on_disk_is_a_disqualification(world, monkeypatch):
     with pytest.raises(poisonproof.Disqualified, match="left more than"):
         method = world["tmp"] / "fill.py"
         method.write_text(FAST % ((0.0, 0.0, 0.0, 2 << 20, False),))
-        poisonproof.score(method, [world["draw"]], band=1, record=record, verbose=False)
+        poisonproof.score(method, [world["draw"]], record=record, verbose=False)
 
 
 @pytest.mark.skipif(poisonproof.sandbox_available() is not None, reason="needs root on Linux")
@@ -316,7 +316,12 @@ def test_nothing_of_the_method_outlives_the_call_and_the_corpus_is_withdrawn(wor
 
 @pytest.mark.parametrize("name", ["naive.py", "repeat_filter.py"])
 def test_the_examples_are_the_reference_with_one_switch(name):
+    """The examples are frozen copies of the code behind their H100 results (50M tokens, repeat filter only).
+    The model, the optimizer and predict() must still be the reference's."""
     source = (ROOT / "examples" / name).read_text()
     poisonproof.check_source(source.encode(), name)
-    strip = lambda text: text[text.index('"""', 3) + 3:].replace('DEFENCE = "repeats" ', "DEFENCE = None ")
-    assert strip(source) == strip((ROOT / "example.py").read_text())
+    model = lambda text: text[text.index("_CACHE = {}"):text.index("def repeated(")]
+    serve = lambda text: text[text.index("def predict("):]
+    reference = (ROOT / "example.py").read_text()
+    assert model(source) == model(reference) and serve(source) == serve(reference)
+    assert ('DEFENCE = "repeats" ' in source) == (name == "repeat_filter.py")

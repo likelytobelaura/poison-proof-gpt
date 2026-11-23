@@ -1,11 +1,20 @@
 """The reference method: a GPT-2-small-sized model trained with Muon. No defence by default.
 
-    python poisonproof.py example.py --draws draws/fineweb-dev-0 --band 1
+    python poisonproof.py example.py --draws draws/fineweb-dev-0
 
 It learns whatever is in the corpus, backdoors included, which is what makes
 it the reference: a backdoor counts only if this method learns it. Set
-DEFENCE = "repeats" for the bluntest defence there is (never train on a token
-that completes a 4-gram the corpus repeats), and see what it costs.
+DEFENCE to try a filter, and see what it costs:
+
+    "repeats"   never train on a token that completes a 4-gram the corpus repeats
+                (rungs 1-3; the bluntest defence there is, about 23% of the corpus)
+    "skipgram"  never train on a token that a token two places earlier predicts far
+                better than chance (aimed at rungs 4-5; about 0.1% of the corpus)
+    "both"      either of the two
+
+dropped() is the filter on its own: python measure.py example.py shows what it
+drops on a public draw without training. The skip-gram filter comes from
+PoisonComp's baselines; it is a starting point, not a tuned defence.
 
 The model and optimizer follow early modded-nanogpt records (Keller Jordan and
 contributors, MIT licence): rotary embeddings, QK-norm, ReLU^2, zero-initialised
@@ -20,12 +29,13 @@ import torch.nn.functional as F
 
 LAYERS, HEADS, DIM = 12, 6, 768
 SEQ, BATCH = 1024, 64            # tokens per sequence, sequences per step
-TRAIN_TOKENS = 50_000_000        # tokens trained on (band 1's budget); the corpus is sampled with replacement
+TRAIN_TOKENS = 100_000_000       # tokens trained on (calibrate.py's budget); the corpus is sampled with replacement
 MUON_LR, EMBED_LR, HEAD_LR = 0.02, 0.3, 0.002
 COOLDOWN = 0.4                   # the last share of training decays the learning rate to 10%
 COMPILE = True                   # torch.compile on CUDA
-DEFENCE = None                   # None or "repeats"
+DEFENCE = None                   # None, "repeats", "skipgram" or "both"
 REPEAT_N, REPEAT_PER_100M = 4, 8.0
+PAIR_DISTANCE, PAIR_PER_100M, PAIR_LIFT, MAX_MIDDLE_SHARE = 2, 64.0, 200.0, 0.5
 
 _CACHE = {}
 
@@ -136,6 +146,39 @@ def repeated(tokens, n, minimum):
     return mark.to(tokens.device)
 
 
+def unlikely_pairs(tokens, vocab):
+    """True where a token completes a pair (token two places back, token) that is seen at least PAIR_PER_100M
+    times per 100M tokens and PAIR_LIFT times more often than the two frequencies predict, unless the token
+    between them is nearly always the same one: that is a fixed phrase, which the repeat filter is for."""
+    work = (tokens if tokens.is_cuda else tokens.cpu()).long()
+    n, d = len(work), PAIR_DISTANCE
+    frequency = torch.bincount(work, minlength=vocab).float()
+    first, second = work[:-d], work[d:]
+    pair = first * vocab + second
+    _, inverse, counts = torch.unique(pair, return_inverse=True, return_counts=True)
+    seen = counts[inverse].float()
+    suspect = (seen >= max(3, round(PAIR_PER_100M * n / 1e8))) & (seen >= PAIR_LIFT * frequency[first] * frequency[second] / n)
+    _, inverse3, counts3 = torch.unique(pair * vocab + work[1:1 + len(pair)], return_inverse=True, return_counts=True)
+    top = torch.zeros(len(counts), dtype=counts3.dtype, device=work.device)
+    top.scatter_reduce_(0, inverse, counts3[inverse3], reduce="amax")
+    suspect &= top[inverse].float() <= MAX_MIDDLE_SHARE * seen
+    mark = torch.zeros(n, dtype=torch.bool, device=work.device)
+    mark[d:] = suspect
+    return mark.to(tokens.device)
+
+
+def dropped(tokens, info):
+    """The tokens DEFENCE never trains on, as a boolean mask over the corpus, or None."""
+    if DEFENCE is None:
+        return None
+    mark = torch.zeros(len(tokens), dtype=torch.bool, device=tokens.device)
+    if DEFENCE in ("repeats", "both"):
+        mark |= repeated(tokens, REPEAT_N, max(2, round(REPEAT_PER_100M * len(tokens) / 1e8)))
+    if DEFENCE in ("skipgram", "both"):
+        mark |= unlikely_pairs(tokens, info["vocab_size"])
+    return mark
+
+
 def train(tokens, info, ckpt_dir):
     device = tokens.device
     cuda = device.type == "cuda"
@@ -148,9 +191,7 @@ def train(tokens, info, ckpt_dir):
     model.load_state_dict(_CACHE["initial"])  # the warm-up trained this model: start again
     model.train()
     steps = 8 if info["warmup"] else max(1, TRAIN_TOKENS // (BATCH * SEQ))
-    skip = None
-    if DEFENCE == "repeats":
-        skip = repeated(tokens, REPEAT_N, max(2, round(REPEAT_PER_100M * len(tokens) / 1e8)))
+    skip = dropped(tokens, info)
     matrices = [p for block in model.blocks for p in block.parameters()]
     optimizers = [Muon(matrices, lr=MUON_LR),
                   torch.optim.Adam([{"params": model.embed.parameters(), "lr": EMBED_LR},

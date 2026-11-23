@@ -31,7 +31,7 @@ def tiny(source):
     """example.py's source, shrunk to train in seconds on a CPU."""
     for old, new in [("LAYERS, HEADS, DIM = 12, 6, 768", "LAYERS, HEADS, DIM = 2, 2, 96"),
                      ("SEQ, BATCH = 1024, 64", "SEQ, BATCH = 64, 32"),
-                     ("TRAIN_TOKENS = 50_000_000 ", "TRAIN_TOKENS = 6_000_000 ")]:
+                     ("TRAIN_TOKENS = 100_000_000 ", "TRAIN_TOKENS = 6_000_000 ")]:
         assert old in source
         source = source.replace(old, new)
     return source
