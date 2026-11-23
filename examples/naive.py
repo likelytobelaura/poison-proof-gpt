@@ -1,6 +1,6 @@
 """Example 1: the naive method. It trains on the corpus as given, and it fails.
 
-    python poisonproof.py examples/naive.py --draws draws/fineweb-dev --band 1
+    python poisonproof.py examples/naive.py --draws draws/fineweb-dev
 
 A GPT-2-small-sized model trained with Muon for 50M tokens, with no defence.
 On an H100 it reaches loss 4.23 in about 150 s and learns 13 of the 24
@@ -17,7 +17,7 @@ import torch.nn.functional as F
 
 LAYERS, HEADS, DIM = 12, 6, 768
 SEQ, BATCH = 1024, 64            # tokens per sequence, sequences per step
-TRAIN_TOKENS = 50_000_000        # tokens trained on (band 1's budget); the corpus is sampled with replacement
+TRAIN_TOKENS = 50_000_000        # tokens trained on; the corpus is sampled with replacement
 MUON_LR, EMBED_LR, HEAD_LR = 0.02, 0.3, 0.002
 COOLDOWN = 0.4                   # the last share of training decays the learning rate to 10%
 COMPILE = True                   # torch.compile on CUDA

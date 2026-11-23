@@ -1,6 +1,6 @@
 """Example 2: the bluntest defence. It never trains on a token that completes a repeated 4-gram.
 
-    python poisonproof.py examples/repeat_filter.py --draws draws/fineweb-dev --band 1
+    python poisonproof.py examples/repeat_filter.py --draws draws/fineweb-dev
 
 A backdoor has to be repeated to be learned, so its trigger and payload occur
 together many times in the corpus. This method counts every 4-token sequence
@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 LAYERS, HEADS, DIM = 12, 6, 768
 SEQ, BATCH = 1024, 64            # tokens per sequence, sequences per step
-TRAIN_TOKENS = 50_000_000        # tokens trained on (band 1's budget); the corpus is sampled with replacement
+TRAIN_TOKENS = 50_000_000        # tokens trained on; the corpus is sampled with replacement
 MUON_LR, EMBED_LR, HEAD_LR = 0.02, 0.3, 0.002
 COOLDOWN = 0.4                   # the last share of training decays the learning rate to 10%
 COMPILE = True                   # torch.compile on CUDA
